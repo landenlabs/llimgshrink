@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Dennis Lang
 // Right panel, bottom: difference settings and statistics.
 #pragma once
 #include "core/Pipeline.h"

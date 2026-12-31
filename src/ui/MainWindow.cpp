@@ -1,4 +1,7 @@
+// Copyright (c) 2026 Dennis Lang
+
 #include "MainWindow.h"
+#include "AboutDialog.h"
 #include "ConvertPanel.h"
 #include "FolderPanel.h"
 #include "ImageView.h"
@@ -9,6 +12,7 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QFileDialog>
+#include <QGuiApplication>
 #include <QLabel>
 #include <QMessageBox>
 #include <QMimeData>
@@ -18,6 +22,7 @@
 #include <QSplitter>
 #include <QStatusBar>
 #include <QStyle>
+#include <QStyleHints>
 #include <QToolBar>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
@@ -90,6 +95,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     connect(m_stats, &StatsPanel::changed, this, [this] { schedule(150); });
 
     QSettings settings;
+    const QString theme = settings.value("theme").toString();       // empty: follow the system
+    if (!theme.isEmpty())
+        QGuiApplication::styleHints()->setColorScheme(theme == QLatin1String("dark") ? Qt::ColorScheme::Dark
+                                                                                    : Qt::ColorScheme::Light);
     restoreGeometry(settings.value("geometry").toByteArray());
     restoreState(settings.value("state").toByteArray());
     m_saveFolder = settings.value("saveFolder").toString();
@@ -191,6 +200,29 @@ void MainWindow::buildToolBar()
     bar->addAction(m_leftDock->toggleViewAction());
     bar->addAction(m_convertDock->toggleViewAction());
     bar->addAction(m_statsDock->toggleViewAction());
+
+    auto* spacer = new QWidget;                     // pushes About to the right edge
+    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    bar->addWidget(spacer);
+    m_themeAction = add(QString(), {}, [] {
+        QStyleHints* hints = QGuiApplication::styleHints();
+        const bool dark = hints->colorScheme() == Qt::ColorScheme::Dark;
+        hints->setColorScheme(dark ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark);
+        QSettings().setValue("theme", dark ? "light" : "dark");
+    });
+    m_themeAction->setObjectName(QStringLiteral("theme"));
+    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &MainWindow::updateThemeButton);
+    updateThemeButton();
+    QAction* about = add(tr("About"), QKeySequence(Qt::Key_F1), [this] { AboutDialog(this).exec(); });
+    about->setObjectName(QStringLiteral("about"));
+    about->setIcon(style()->standardIcon(QStyle::SP_MessageBoxInformation));
+}
+
+void MainWindow::updateThemeButton()        // names the theme that a click switches to
+{
+    const bool dark = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
+    m_themeAction->setText(dark ? QStringLiteral("\u2600 ") + tr("Light") : QStringLiteral("\u263E ") + tr("Dark"));
+    m_themeAction->setToolTip(dark ? tr("Switch to the light theme") : tr("Switch to the dark theme"));
 }
 
 void MainWindow::openPath(const QString& path)

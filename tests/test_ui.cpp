@@ -1,12 +1,16 @@
+// Copyright (c) 2026 Dennis Lang
 // Drives the real window. Set LLIMGSHRINK_SHOTS to a folder to keep screenshots.
 #include "ui/ConvertPanel.h"
 #include "ui/FolderPanel.h"
 #include "ui/ImageView.h"
 #include "ui/MainWindow.h"
 
+#include <QLabel>
+#include <QMovie>
 #include <QPainter>
 #include <QSettings>
 #include <QSplitter>
+#include <QStyleHints>
 #include <QTemporaryDir>
 #include <QTreeView>
 #include <QtTest>
@@ -163,13 +167,49 @@ private slots:
         QVERIFY(std::abs(place(0).height() - place(1).height()) <= 2);
         shot("4-stacked");
     }
+    void aboutDialog()
+    {
+        bool finished = false;
+        QTimer::singleShot(200, this, [&] {
+            QWidget* dialog = QApplication::activeModalWidget();
+            if (!dialog) return;
+            QMovie* movie = dialog->findChild<QLabel*>("logo")->movie();
+            movie->setSpeed(400);
+            // Plays to the last frame once, then stays there
+            finished = QTest::qWaitFor([&] { return movie->state() == QMovie::Paused; }, 15000)
+                && movie->frameCount() > 1 && movie->currentFrameNumber() == movie->frameCount() - 1;
+            const QString folder = qEnvironmentVariable("LLIMGSHRINK_SHOTS");
+            if (!folder.isEmpty()) dialog->grab().save(folder + "/5-about.png");
+            dialog->close();
+        });
+        m_window->findChild<QAction*>("about")->trigger();      // returns when the dialog closes
+        QVERIFY(finished);
+        shot("6-toolbar");
+    }
+    void theme()
+    {
+        const auto brightness = [&] { return m_window->palette().color(QPalette::Window).lightness(); };
+        QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Light);
+        QTRY_VERIFY(brightness() > 128);
+        QAction* action = m_window->findChild<QAction*>("theme");
+        QVERIFY(action->text().contains("Dark"));
+        action->trigger();
+        QTRY_VERIFY(brightness() < 128);
+        QVERIFY(action->text().contains("Light"));
+        shot("7-dark");
+        action->trigger();
+        QTRY_VERIFY(brightness() > 128);
+        action->trigger();                  // leave it dark for remembersSettings()
+    }
     void remembersSettings()
     {
         configure(Format::Png, 8);
         m_window->close();
+        QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Light);
         m_window = std::make_unique<MainWindow>();
         QCOMPARE(m_window->convertPanel()->options().format, Format::Png);
         QCOMPARE(m_window->convertPanel()->options().depth, 8);
+        QCOMPARE(QGuiApplication::styleHints()->colorScheme(), Qt::ColorScheme::Dark);
         const auto views = panels();
         m_window->show();
         QTest::qWait(100);

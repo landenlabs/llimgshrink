@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Dennis Lang
 // Image loading and PNG / JPG / GIF encoding.
 #pragma once
 #include <QByteArray>

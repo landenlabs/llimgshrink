@@ -42,7 +42,6 @@
           "name": "tiff",
           "default-features": false,
           "features": [
-            "jpeg",
             "zip"
           ]
         }

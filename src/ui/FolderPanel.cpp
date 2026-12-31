@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Dennis Lang
+
 #include "FolderPanel.h"
 
 #include <QCollator>
@@ -158,6 +160,10 @@ void FolderPanel::listFolder(const QString& folder)
 
 void FolderPanel::setThumbnail(int generation, int row, const QImage& image)
 {
-    if (generation == m_generation && row < m_list->count())
-        m_list->item(row)->setIcon(QIcon(QPixmap::fromImage(image)));
+    if (generation != m_generation || row >= m_list->count())
+        return;
+    const QPixmap pixmap = QPixmap::fromImage(image);
+    QIcon icon(pixmap);
+    icon.addPixmap(pixmap, QIcon::Selected);        // otherwise Qt tints the selected picture
+    m_list->item(row)->setIcon(icon);
 }

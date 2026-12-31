@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Dennis Lang
 // Zoomable image display. Views that share a ViewSync zoom and pan together.
 #pragma once
 #include <QImage>

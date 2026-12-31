@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Dennis Lang
 // llimgshrink [file or folder]
 #include "ui/MainWindow.h"
 

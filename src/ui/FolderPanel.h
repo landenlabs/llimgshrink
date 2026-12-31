@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Dennis Lang
 // Left panel: folder tree on top, images of the selected folder below.
 #pragma once
 #include <QDeadlineTimer>

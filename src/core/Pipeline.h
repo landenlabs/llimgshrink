@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Dennis Lang
 // Load -> convert -> compare, as one step that can run on a worker thread.
 #pragma once
 #include "Compare.h"

@@ -1,5 +1,6 @@
 #-------------------------------------------------------------------------------------------------
 #  llimgshrink - side by side image converter          Dennis Lang  https://landenlabs.com
+#  Copyright (c) 2026 Dennis Lang
 #
 #  Windows: build.bat       (downloads Qt and the image libraries into deps\ the first time)
 #  Mac:     see README.md
@@ -20,7 +21,7 @@ if(MSVC)
   add_compile_options(/W4 /permissive- /utf-8 /MP /Zc:__cplusplus)
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Concurrent Test)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Concurrent Test)
 if(SINGLE_FILE)
   find_package(Qt6 REQUIRED COMPONENTS Svg)       # its plugins are linked in, not found at run time
 endif()
@@ -46,7 +47,13 @@ target_include_directories(core PUBLIC src)
 target_include_directories(core SYSTEM PRIVATE ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(core PUBLIC Qt6::Gui PRIVATE smallfry JPEG::JPEG PNG::PNG GIF::GIF ${OpenCV_LIBS})
 
+# Version from the VERSION file, date of this build
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)
+file(STRINGS VERSION APP_VERSION LIMIT_COUNT 1)
+string(TIMESTAMP BUILD_DATE "%Y-%m-%d")
+
 add_library(ui STATIC
+  src/ui/AboutDialog.cpp   src/ui/AboutDialog.h
   src/ui/ConvertPanel.cpp  src/ui/ConvertPanel.h
   src/ui/FolderPanel.cpp   src/ui/FolderPanel.h
   src/ui/ImageView.cpp     src/ui/ImageView.h
@@ -54,9 +61,12 @@ add_library(ui STATIC
   src/ui/StatsPanel.cpp    src/ui/StatsPanel.h
 )
 target_link_libraries(ui PUBLIC core Qt6::Widgets Qt6::Concurrent)
+set_source_files_properties(src/ui/AboutDialog.cpp PROPERTIES COMPILE_DEFINITIONS
+  "APP_VERSION=\"${APP_VERSION}\";BUILD_DATE=\"${BUILD_DATE}\"")
+qt_add_resources(ui images PREFIX / FILES screens/landenlabs.webp)
 
 qt_add_executable(llimgshrink WIN32 MACOSX_BUNDLE src/main.cpp)
-target_compile_definitions(llimgshrink PRIVATE APP_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(llimgshrink PRIVATE APP_VERSION="${APP_VERSION}")
 target_link_libraries(llimgshrink PRIVATE ui)
 
 enable_testing()

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Dennis Lang
 // Right panel, top: output format, bit depth and compression settings.
 #pragma once
 #include "core/Codec.h"

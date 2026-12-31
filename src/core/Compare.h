@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Dennis Lang
 // Difference statistics, difference pictures and the smallfry JPEG score.
 #pragma once
 #include "Codec.h"

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Dennis Lang
 // Reduces an image to a palette of at most 256 colors.
 #pragma once
 #include <QImage>

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Dennis Lang
+
 #pragma once
 #include "core/Pipeline.h"
 #include <QFutureWatcher>
@@ -42,6 +44,7 @@ private:
     void showResult();
     void showPixel(QPoint pixel);
     void updateZoom();
+    void updateThemeButton();
     void save();
 
     ViewSync* m_sync;
@@ -56,6 +59,7 @@ private:
     QLabel *m_pixelLabel, *m_infoLabel, *m_zoomLabel;
     QAction* m_saveAction;
     QAction* m_stackAction;
+    QAction* m_themeAction;
 
     QString m_path;                 // the selected file; m_result may still be for an earlier one
     Pipeline m_result;

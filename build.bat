@@ -2,6 +2,8 @@
 setlocal EnableExtensions EnableDelayedExpansion
 
 ::
+:: Copyright (c) 2026 Dennis Lang
+::
 :: Build llimgshrink (Release x64) into dist\llimgshrink\
 ::
 :: The first run downloads Qt and builds the image libraries into deps\ (needs Visual Studio
@@ -95,12 +97,16 @@ endlocal & exit /b 0
 
 :: ---- One file: static Qt from vcpkg
 :_single
+:: Qt's own build has very long file names; deps\b keeps them under the Windows limit of 260
 set triplet=x64-windows-llimgshrink-single
 echo ---- Configure
 cmake -S . -B %out% -A x64 -DSINGLE_FILE=ON ^
     "-DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake" ^
     -DVCPKG_TARGET_TRIPLET=%triplet% -DVCPKG_HOST_TRIPLET=%triplet% -DVCPKG_MANIFEST_FEATURES=single-file ^
+    "-DVCPKG_INSTALL_OPTIONS=--x-buildtrees-root=%root%\deps\b" ^
     "-DVCPKG_OVERLAY_PORTS=%root%\ports-single" "-DVCPKG_INSTALLED_DIR=%root%\deps\vcpkg_installed_single" || goto _fail
+:: Qt's temporary build files take several GB
+if exist deps\b rmdir /s /q deps\b
 echo ---- Build
 cmake --build %out% --config Release --parallel || goto _fail
 if not exist dist mkdir dist

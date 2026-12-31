@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Dennis Lang
+
 #include "core/Compare.h"
 #include "core/Pipeline.h"
 #include "core/Quantizer.h"
@@ -79,6 +81,12 @@ private slots:
             QCOMPARE(actual, expected);
             QCOMPARE(read.size(), image.size());
         }
+    }
+    void opensListedFormats()       // the plugins are linked differently in the single-file build
+    {
+        const auto formats = QImageReader::supportedImageFormats();
+        for (const char* format : { "jpg", "png", "gif", "webp", "tiff", "bmp", "svg", "ico", "tga" })
+            QVERIFY2(formats.contains(format), format);
     }
     void unavailableDepths()
     {
