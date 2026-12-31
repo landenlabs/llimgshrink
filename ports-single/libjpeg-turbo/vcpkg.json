@@ -1,0 +1,6 @@
+{
+  "name": "libjpeg-turbo",
+  "version": "3.2.2",
+  "description": "Stand-in: Qt and libtiff use mozjpeg, which has the same API. Both cannot be in one program.",
+  "dependencies": [ "mozjpeg" ]
+}

@@ -1,0 +1,52 @@
+{
+  "name": "llimgshrink",
+  "version-string": "1.0.0",
+  "dependencies": [
+    "giflib",
+    "libpng",
+    "mozjpeg",
+    {
+      "name": "opencv4",
+      "default-features": false
+    },
+    "zlib"
+  ],
+  "builtin-baseline": "8e3f3fc6a0705eb7777a9cad1260ca1daf317370",
+  "features": {
+    "single-file": {
+      "description": "Static Qt, for a program without DLLs",
+      "dependencies": [
+        {
+          "name": "qtbase",
+          "default-features": false,
+          "features": [
+            "concurrent",
+            "gui",
+            "jpeg",
+            "png",
+            "testlib",
+            "thread",
+            "widgets"
+          ]
+        },
+        "qtsvg",
+        {
+          "name": "qtimageformats",
+          "default-features": false,
+          "features": [
+            "tiff",
+            "webp"
+          ]
+        },
+        {
+          "name": "tiff",
+          "default-features": false,
+          "features": [
+            "jpeg",
+            "zip"
+          ]
+        }
+      ]
+    }
+  }
+}
