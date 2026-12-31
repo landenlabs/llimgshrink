@@ -108,8 +108,7 @@ Commit and push everything first: `set-version` only commits the version files. 
     ..\..\..\common\set-version.ps1 1.00.01 "What changed"
 
 pushes a tag, and the [GitHub action](.github/workflows/build.yml) builds, tests and publishes it.
-Compiling Qt takes an hour or more on GitHub unless it is cached. To fill the cache, run the *Build*
-action on `main` before tagging; a change to the libraries does that by itself.
+The action runs only for tags. It can take an hour or more, because it compiles Qt.
 
 ## Third-party code
 

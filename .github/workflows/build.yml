@@ -1,25 +1,15 @@
 # Copyright (c) 2026 Dennis Lang
 #
-# Push a tag (common/set-version.ps1 or .bash)  -> build, test and publish a GitHub release
-# Change the libraries on main, or run by hand  -> build and test only, and fill the cache
+# Runs only when a version tag is pushed (common/set-version.ps1 or .bash):
+# builds, tests and publishes a GitHub release.
 #
-# The single-file program needs a static Qt, which takes an hour or more to compile here. The result
-# is cached, but GitHub lets a tag use only caches made on main. So after changing the libraries (or
-# after a week without builds, when GitHub drops the cache) run this on main first, then tag.
+# The single-file program needs a static Qt, which takes an hour or more to compile here. A run
+# reuses compiled libraries only from its own tag (a re-run) or from a cache made on main.
 name: Build
 
 on:
   push:
     tags: [ 'v*' ]
-    branches: [ main ]
-    paths:                      # not applied to tags
-      - 'vcpkg.json'
-      - 'vcpkg-configuration.json'
-      - 'ports/**'
-      - 'ports-single/**'
-      - 'triplets/**'
-      - '.github/workflows/build.yml'
-  workflow_dispatch:
 
 permissions:
   contents: read
