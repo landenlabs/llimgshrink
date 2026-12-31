@@ -44,11 +44,11 @@ if %doClean%==1 (
 set "vs="
 set "vswhere=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if exist "%vswhere%" for /f "usebackq delims=" %%i in (`"%vswhere%" -latest -prerelease -products * -property installationPath`) do set "vs=%%i"
-if not exist "%vs%\VC\vcpkg\vcpkg.exe" (
-    echo Visual Studio with the vcpkg component was not found.
+if exist "%vs%\VC\vcpkg\vcpkg.exe" set "VCPKG_ROOT=%vs%\VC\vcpkg"
+if not exist "%VCPKG_ROOT%\vcpkg.exe" (
+    echo vcpkg was not found: add the vcpkg component to Visual Studio, or set VCPKG_ROOT.
     goto _fail
 )
-set "VCPKG_ROOT=%vs%\VC\vcpkg"
 
 if %doSingle%==1 goto _single
 
@@ -103,7 +103,7 @@ echo ---- Configure
 cmake -S . -B %out% -A x64 -DSINGLE_FILE=ON ^
     "-DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake" ^
     -DVCPKG_TARGET_TRIPLET=%triplet% -DVCPKG_HOST_TRIPLET=%triplet% -DVCPKG_MANIFEST_FEATURES=single-file ^
-    "-DVCPKG_INSTALL_OPTIONS=--x-buildtrees-root=%root%\deps\b" ^
+    "-DVCPKG_INSTALL_OPTIONS=--x-buildtrees-root=%root%\deps\b;--clean-buildtrees-after-build;--clean-packages-after-build" ^
     "-DVCPKG_OVERLAY_PORTS=%root%\ports-single" "-DVCPKG_INSTALLED_DIR=%root%\deps\vcpkg_installed_single" || goto _fail
 :: Qt's temporary build files take several GB
 if exist deps\b rmdir /s /q deps\b

@@ -4,6 +4,7 @@ build/
 build-single/
 deps/
 dist/
+vcpkg-cache/
 CMakeUserPresets.json
 vcpkg_installed/
 aqtinstall.log

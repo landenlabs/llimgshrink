@@ -16,6 +16,10 @@
 
 # llimgshrink
 
+[![Build status](https://github.com/landenlabs/llimgshrink/actions/workflows/build.yml/badge.svg)](https://github.com/landenlabs/llimgshrink/actions/workflows/build.yml)
+
+Download: [latest release](https://github.com/landenlabs/llimgshrink/releases/latest)
+
 Side by side image viewer for converting images and tuning their compression.
 See the original next to the converted result, how much smaller the file gets, and exactly which
 pixels changed. Both images zoom and pan together.
@@ -96,6 +100,16 @@ Makes `dist\llimgshrink.exe`, a single file that can be copied anywhere. The fir
 
 `vcpkg.json` lists the libraries. MozJPEG is no longer in the vcpkg catalog, so its last official
 recipe is kept in `ports/mozjpeg`. Set `LLIMGSHRINK_BENCH=1` to include the timing test.
+
+## Release
+
+Commit and push everything first: `set-version` only commits the version files. Then
+
+    ..\..\..\common\set-version.ps1 1.00.01 "What changed"
+
+pushes a tag, and the [GitHub action](.github/workflows/build.yml) builds, tests and publishes it.
+Compiling Qt takes an hour or more on GitHub unless it is cached. To fill the cache, run the *Build*
+action on `main` before tagging; a change to the libraries does that by itself.
 
 ## Third-party code
 

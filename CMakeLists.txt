@@ -50,6 +50,7 @@ target_link_libraries(core PUBLIC Qt6::Gui PRIVATE smallfry JPEG::JPEG PNG::PNG 
 # Version from the VERSION file, date of this build
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)
 file(STRINGS VERSION APP_VERSION LIMIT_COUNT 1)
+string(REGEX REPLACE "^v?" "v" APP_VERSION "${APP_VERSION}")     # set-version writes it without the v
 string(TIMESTAMP BUILD_DATE "%Y-%m-%d")
 
 add_library(ui STATIC

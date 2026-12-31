@@ -1,0 +1,195 @@
+# Copyright (c) 2026 Dennis Lang
+#
+# Push a tag (common/set-version.ps1 or .bash)  -> build, test and publish a GitHub release
+# Change the libraries on main, or run by hand  -> build and test only, and fill the cache
+#
+# The single-file program needs a static Qt, which takes an hour or more to compile here. The result
+# is cached, but GitHub lets a tag use only caches made on main. So after changing the libraries (or
+# after a week without builds, when GitHub drops the cache) run this on main first, then tag.
+name: Build
+
+on:
+  push:
+    tags: [ 'v*' ]
+    branches: [ main ]
+    paths:                      # not applied to tags
+      - 'vcpkg.json'
+      - 'vcpkg-configuration.json'
+      - 'ports/**'
+      - 'ports-single/**'
+      - 'triplets/**'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 300
+    env:
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-cache
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the tag matches the VERSION file
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -TotalCount 1).Trim().TrimStart('v')
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME, but VERSION is $version" }
+
+      - name: Prepare vcpkg
+        id: vcpkg
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          # A new runner image can bring a new compiler, which makes cached libraries useless
+          "image=$env:ImageVersion" >> $env:GITHUB_OUTPUT
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -prerelease -products * -property installationPath
+          if (Test-Path "$vs\VC\vcpkg\vcpkg.exe") { "Using vcpkg from $vs"; exit 0 }
+          git clone --quiet https://github.com/microsoft/vcpkg "$env:RUNNER_TEMP\vcpkg"
+          & "$env:RUNNER_TEMP\vcpkg\bootstrap-vcpkg.bat" -disableMetrics
+          "VCPKG_ROOT=$env:RUNNER_TEMP\vcpkg" >> $env:GITHUB_ENV
+
+      - name: Restore compiled libraries
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-win-${{ hashFiles('vcpkg.json', 'ports/**', 'ports-single/**', 'triplets/**') }}-${{ steps.vcpkg.outputs.image }}
+          restore-keys: |
+            vcpkg-win-${{ hashFiles('vcpkg.json', 'ports/**', 'ports-single/**', 'triplets/**') }}-
+            vcpkg-win-
+
+      - name: Build and test
+        shell: cmd
+        run: build.bat single test
+
+      - name: Save compiled libraries
+        if: always() && steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: vcpkg-cache
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      # Same secrets as the other projects. Without them the program is not signed.
+      - name: Sign
+        shell: pwsh
+        env:
+          MSIX_CERT_BASE64: ${{ secrets.MSIX_CERT_BASE64 }}
+          MSIX_CERT_PASSWORD: ${{ secrets.MSIX_CERT_PASSWORD }}
+        run: |
+          if (-not $env:MSIX_CERT_BASE64) { 'No MSIX_CERT_BASE64 secret - not signed'; exit 0 }
+          $pfx = Join-Path $env:RUNNER_TEMP 'signing.pfx'
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:MSIX_CERT_BASE64))
+            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" |
+              Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+            & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:MSIX_CERT_PASSWORD `
+              /tr http://timestamp.digicert.com /td SHA256 dist\llimgshrink.exe
+            if ($LASTEXITCODE) { throw "signtool failed ($LASTEXITCODE)" }
+          } finally { Remove-Item $pfx -ErrorAction SilentlyContinue }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -TotalCount 1).Trim().TrimStart('v')
+          Copy-Item third_party\smallfry\COPYING LICENSE-smallfry.txt
+          Compress-Archive -DestinationPath "dist\llimgshrink-$version-windows-x64.zip" `
+            -Path dist\llimgshrink.exe, README.md, LICENSE, LICENSE-smallfry.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-binary
+          path: |
+            dist/llimgshrink.exe
+            dist/*.zip
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-logs
+          path: |
+            deps/b/**/*.log
+            build-single/**/*.log
+          if-no-files-found: ignore
+
+  # The Mac version is new: a failure here does not stop the Windows release.
+  build-macos:
+    runs-on: macos-latest           # Apple silicon
+    continue-on-error: true
+    timeout-minutes: 120
+    env:
+      QT_VERSION: 6.8.3
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt, vcpkg and nasm
+        run: |
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+          brew install nasm
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q aqtinstall
+          "$RUNNER_TEMP/venv/bin/python" -m aqt install-qt mac desktop $QT_VERSION clang_64 \
+            -O "$RUNNER_TEMP/Qt" -m qtimageformats --archives qtbase qtsvg qtimageformats
+          git clone --quiet https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+
+      - name: Cache compiled libraries
+        uses: actions/cache@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-mac-${{ hashFiles('vcpkg.json', 'ports/**', 'triplets/**') }}
+          restore-keys: vcpkg-mac-
+
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/Qt/$QT_VERSION/macos" \
+            -DCMAKE_TOOLCHAIN_FILE="$RUNNER_TEMP/vcpkg/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET=arm64-osx-llimgshrink
+          cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      # Ad-hoc signed only: the first start needs right-click > Open
+      - name: Package
+        run: |
+          version=$(head -1 VERSION | tr -d 'v\r\n')
+          "$RUNNER_TEMP/Qt/$QT_VERSION/macos/bin/macdeployqt" build/llimgshrink.app
+          codesign --force --deep --sign - build/llimgshrink.app
+          mkdir -p dist
+          ditto -c -k --keepParent build/llimgshrink.app "dist/llimgshrink-$version-macos-arm64.zip"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-binary
+          path: dist/*.zip
+
+  release:
+    needs: [ build-windows, build-macos ]
+    if: ${{ !cancelled() && needs.build-windows.result == 'success' && startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          prerelease: false
+          files: |
+            windows-binary/llimgshrink.exe
+            windows-binary/*.zip
+            macos-binary/*.zip

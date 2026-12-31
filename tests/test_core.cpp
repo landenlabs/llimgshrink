@@ -179,7 +179,9 @@ private slots:
         const CompareStats s = compareImages(image, converted, 0);
         qInfo() << "ours: changed" << s.changed << "mae" << s.mae / 255 << "rmse" << s.rmse / 255 << "psnr" << s.psnr
                 << "peak" << s.peak / 255.0;
-        QCOMPARE(double(s.changed), metric("PDC", false));
+        const double count = metric("PDC", false);
+        if (count >= 0)                 // older ImageMagick versions do not have it
+            QCOMPARE(double(s.changed), count);
         QVERIFY(std::abs(metric("MAE", true) - s.mae / 255) < 1e-5);
         QVERIFY(std::abs(metric("RMSE", true) - s.rmse / 255) < 1e-5);
         QVERIFY(std::abs(metric("PSNR", false) - s.psnr) < 0.01);
