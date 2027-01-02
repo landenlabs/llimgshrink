@@ -22,6 +22,7 @@ signals:
 private:
     QLabel* addRow(QFormLayout* form, const QString& name, const QString& tip = {});
     QSpinBox *m_threshold, *m_amplify;
+    QLabel *m_originalTitle, *m_convertedTitle, *m_savedTitle;
     QLabel *m_original, *m_converted, *m_saved, *m_bpp, *m_changed, *m_peak, *m_mae, *m_rmse, *m_channels,
            *m_psnr, *m_ssim, *m_smallfry;
 };

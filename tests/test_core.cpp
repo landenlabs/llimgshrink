@@ -363,6 +363,47 @@ private slots:
         QVERIFY(!p.source.error.isEmpty());
         QVERIFY(!p.hasStats);
     }
+    void pipelineCompare()
+    {
+        QTemporaryDir dir;
+        const QString left = dir.filePath("left.png");
+        const QString right = dir.filePath("right.png");
+        const QString small = dir.filePath("small.png");
+        QImage a = sample(64, 48);
+        QImage b = a.mirrored();
+        QVERIFY(a.save(left) && b.save(right) && sample(32, 24).save(small));
+
+        Pipeline p;
+        p.mode = AppMode::Compare;
+        p.path = left;
+        p.rightPath = right;
+        p.modes[1] = DiffMode::Mask;
+        p.run(true, false, true);
+        QVERIFY(p.encoded.data.isEmpty());
+        QVERIFY(!p.sizeMismatch);
+        QVERIFY(p.hasStats);
+        QVERIFY(p.stats.changed > 0);
+        QVERIFY(p.views[0].isNull());
+        QVERIFY(!p.views[1].isNull());
+
+        p.rightPath = left;
+        p.run(false, false, true);
+        QVERIFY(p.hasStats);
+        QCOMPARE(p.stats.changed, 0);
+
+        p.rightPath = small;
+        p.run(false, false, true);
+        QVERIFY(p.sizeMismatch);
+        QVERIFY(!p.hasStats);
+        QVERIFY(p.views[1].isNull());
+        QCOMPARE(p.converted.size(), QSize(32, 24));
+
+        p.rightPath.clear();
+        p.run(false, false, true);
+        QVERIFY(!p.sizeMismatch);
+        QVERIFY(!p.hasStats);
+        QVERIFY(p.converted.isNull());
+    }
 };
 
 QTEST_MAIN(TestCore)

@@ -5,13 +5,16 @@
 #include "ui/ImageView.h"
 #include "ui/MainWindow.h"
 
+#include <QDockWidget>
 #include <QLabel>
+#include <QMenu>
 #include <QMovie>
 #include <QPainter>
 #include <QSettings>
 #include <QSplitter>
 #include <QStyleHints>
 #include <QTemporaryDir>
+#include <QToolButton>
 #include <QTreeView>
 #include <QtTest>
 #include <memory>
@@ -200,6 +203,72 @@ private slots:
         action->trigger();
         QTRY_VERIFY(brightness() > 128);
         action->trigger();                  // leave it dark for remembersSettings()
+    }
+    void compareMode()
+    {
+        auto* modeButton = m_window->findChild<QToolButton*>("modeButton");
+        auto* modeCompress = m_window->findChild<QAction*>("modeCompress");
+        auto* modeCompare = m_window->findChild<QAction*>("modeCompare");
+        auto* open = m_window->findChild<QAction*>("open");
+        auto* openLeft = m_window->findChild<QAction*>("openLeft");
+        auto* openRight = m_window->findChild<QAction*>("openRight");
+        auto* convertDock = m_window->findChild<QDockWidget*>("convert");
+        QVERIFY(modeButton && modeCompress && modeCompare && open && openLeft && openRight && convertDock);
+
+        QCOMPARE(m_window->mode(), AppMode::Compress);
+        QCOMPARE(modeButton->text(), QStringLiteral("Compress"));
+        QVERIFY(open->isVisible());
+        QVERIFY(!openLeft->isVisible() && !openRight->isVisible());
+        QVERIFY(!convertDock->isHidden());
+
+        modeCompare->trigger();
+        settle();
+        QCOMPARE(m_window->mode(), AppMode::Compare);
+        QCOMPARE(modeButton->text(), QStringLiteral("Compare"));
+        QVERIFY(!open->isVisible());
+        QVERIFY(openLeft->isVisible() && openRight->isVisible());
+        QVERIFY(convertDock->isHidden());
+        QVERIFY(!convertDock->toggleViewAction()->isVisible());
+
+        m_window->openPath(m_dir.filePath("picture 1.png"));
+        m_window->openRight(m_dir.filePath("picture 2.png"));
+        settle();
+        QVERIFY(m_window->result().hasStats);
+        QVERIFY(m_window->result().stats.changed > 0);
+        QVERIFY(!m_window->result().sizeMismatch);
+
+        // Right panel still supports showing the difference instead of the 2nd image
+        m_window->setViewMode(1, DiffMode::Heatmap);
+        settle();
+        QVERIFY(!m_window->result().views[1].isNull());
+        shot("8-compare");
+
+        // Comparing an image with itself reports zero changes
+        m_window->openRight(m_dir.filePath("picture 1.png"));
+        settle();
+        QVERIFY(m_window->result().hasStats);
+        QCOMPARE(m_window->result().stats.changed, 0);
+
+        // Different sizes are handled without stats
+        QImage smaller(200, 150, QImage::Format_RGB32);
+        smaller.fill(Qt::red);
+        const QString smallPath = m_dir.filePath("small.png");
+        QVERIFY(smaller.save(smallPath));
+        m_window->openRight(smallPath);
+        settle();
+        QVERIFY(m_window->result().sizeMismatch);
+        QVERIFY(!m_window->result().hasStats);
+
+        m_window->setViewMode(1, DiffMode::None);
+        modeCompress->trigger();
+        settle();
+        QCOMPARE(m_window->mode(), AppMode::Compress);
+        QCOMPARE(modeButton->text(), QStringLiteral("Compress"));
+        QVERIFY(open->isVisible());
+        QVERIFY(!openLeft->isVisible() && !openRight->isVisible());
+        QVERIFY(!convertDock->isHidden());
+        QVERIFY(convertDock->toggleViewAction()->isVisible());
+        QVERIFY(m_window->result().encoded.ok());
     }
     void remembersSettings()
     {

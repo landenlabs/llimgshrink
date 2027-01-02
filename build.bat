@@ -49,6 +49,12 @@ if not exist "%VCPKG_ROOT%\vcpkg.exe" (
     echo vcpkg was not found: add the vcpkg component to Visual Studio, or set VCPKG_ROOT.
     goto _fail
 )
+set "cmake=cmake"
+set "ctest=ctest"
+if exist "%vs%\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" (
+    set "cmake=%vs%\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+    set "ctest=%vs%\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\ctest.exe"
+)
 
 if %doSingle%==1 goto _single
 
@@ -62,11 +68,11 @@ if not exist "%qt%\bin\windeployqt.exe" (
 
 :: ---- Build
 echo ---- Configure
-cmake -S . -B build -A x64 "-DCMAKE_PREFIX_PATH=%qt%" ^
+"%cmake%" -S . -B build -A x64 "-DCMAKE_PREFIX_PATH=%qt%" ^
     "-DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake" ^
     -DVCPKG_TARGET_TRIPLET=x64-windows-llimgshrink "-DVCPKG_INSTALLED_DIR=%root%\deps\vcpkg_installed" || goto _fail
 echo ---- Build
-cmake --build build --config Release --parallel || goto _fail
+"%cmake%" --build build --config Release --parallel || goto _fail
 
 :: ---- Collect the program and the Qt files it needs
 echo ---- Deploy
@@ -88,7 +94,7 @@ if %doTest%==1 (
     echo ---- Test
     set "PATH=%qt%\bin;!PATH!"
     set "QT_PLUGIN_PATH=%qt%\plugins"
-    ctest --test-dir build -C Release --output-on-failure --parallel || goto _fail
+    "%ctest%" --test-dir build -C Release --output-on-failure --parallel || goto _fail
 )
 
 echo ---- Done: dist\llimgshrink\llimgshrink.exe
@@ -100,7 +106,7 @@ endlocal & exit /b 0
 :: Qt's own build has very long file names; deps\b keeps them under the Windows limit of 260
 set triplet=x64-windows-llimgshrink-single
 echo ---- Configure
-cmake -S . -B %out% -A x64 -DSINGLE_FILE=ON ^
+"%cmake%" -S . -B %out% -A x64 -DSINGLE_FILE=ON ^
     "-DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake" ^
     -DVCPKG_TARGET_TRIPLET=%triplet% -DVCPKG_HOST_TRIPLET=%triplet% -DVCPKG_MANIFEST_FEATURES=single-file ^
     "-DVCPKG_INSTALL_OPTIONS=--x-buildtrees-root=%root%\deps\b;--clean-buildtrees-after-build;--clean-packages-after-build" ^
@@ -108,12 +114,12 @@ cmake -S . -B %out% -A x64 -DSINGLE_FILE=ON ^
 :: Qt's temporary build files take several GB
 if exist deps\b rmdir /s /q deps\b
 echo ---- Build
-cmake --build %out% --config Release --parallel || goto _fail
+"%cmake%" --build %out% --config Release --parallel || goto _fail
 if not exist dist mkdir dist
 copy /y %out%\Release\llimgshrink.exe dist\ > nul || ( echo Close dist\llimgshrink.exe and try again & goto _fail )
 if %doTest%==1 (
     echo ---- Test
-    ctest --test-dir %out% -C Release --output-on-failure --parallel || goto _fail
+    "%ctest%" --test-dir %out% -C Release --output-on-failure --parallel || goto _fail
 )
 echo ---- Done: dist\llimgshrink.exe
 popd

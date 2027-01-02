@@ -24,7 +24,10 @@ StatsPanel::StatsPanel(QWidget* parent) : QWidget(parent)
     m_original = addRow(form, tr("Original file"));
     m_converted = addRow(form, tr("Converted file"));
     m_saved = addRow(form, tr("Saved"));
-    m_bpp = addRow(form, tr("Bits per pixel"), tr("Size of the converted file divided by the number of pixels"));
+    m_originalTitle = qobject_cast<QLabel*>(form->labelForField(m_original));
+    m_convertedTitle = qobject_cast<QLabel*>(form->labelForField(m_converted));
+    m_savedTitle = qobject_cast<QLabel*>(form->labelForField(m_saved));
+    m_bpp = addRow(form, tr("Bits per pixel"), tr("Size of the right file divided by the number of pixels"));
     m_changed = addRow(form, tr("Changed pixels"));
     m_peak = addRow(form, tr("Largest change"), tr("Largest difference in any color channel (0-255)"));
     m_mae = addRow(form, tr("Mean error"), tr("MAE: average absolute difference (0-255)"));
@@ -62,21 +65,30 @@ void StatsPanel::setSettings(const DiffSettings& s)
 
 void StatsPanel::show(const Pipeline& r)
 {
+    const bool compare = r.mode == AppMode::Compare;
+    m_originalTitle->setText(compare ? tr("Left file") : tr("Original file"));
+    m_convertedTitle->setText(compare ? tr("Right file") : tr("Converted file"));
+    m_savedTitle->setText(compare ? tr("Size diff") : tr("Saved"));
+
     const QLocale locale;
     const QString none = QStringLiteral("-");
     m_original->setText(r.source.image.isNull() ? none : locale.formattedDataSize(r.source.fileSize));
+    const bool hasRight = compare ? !r.rightSource.image.isNull() : r.hasStats;
+    const qint64 rightSize = compare ? r.rightSource.fileSize : r.encoded.data.size();
+    m_converted->setText(hasRight ? locale.formattedDataSize(rightSize) : none);
+    if (!r.source.image.isNull() && hasRight && r.source.fileSize) {
+        const double saved = 100.0 * (1 - double(rightSize) / double(r.source.fileSize));
+        m_saved->setText(saved >= 0 ? tr("%1%").arg(saved, 0, 'f', 1) : tr("%1% larger").arg(-saved, 0, 'f', 1));
+    } else {
+        m_saved->setText(none);
+    }
     if (!r.hasStats) {
-        for (QLabel* label : { m_converted, m_saved, m_bpp, m_changed, m_peak, m_mae, m_rmse, m_channels, m_psnr,
-                               m_ssim, m_smallfry })
+        for (QLabel* label : { m_bpp, m_changed, m_peak, m_mae, m_rmse, m_channels, m_psnr, m_ssim, m_smallfry })
             label->setText(none);
         return;
     }
     const CompareStats& s = r.stats;
-    const double size = double(r.encoded.data.size());
-    m_converted->setText(locale.formattedDataSize(r.encoded.data.size()));
-    const double saved = r.source.fileSize ? 100.0 * (1 - size / double(r.source.fileSize)) : 0;
-    m_saved->setText(saved >= 0 ? tr("%1%").arg(saved, 0, 'f', 1) : tr("%1% larger").arg(-saved, 0, 'f', 1));
-    m_bpp->setText(QString::number(size * 8 / double(s.pixels), 'f', 2));
+    m_bpp->setText(QString::number(double(rightSize) * 8 / double(s.pixels), 'f', 2));
     m_changed->setText(tr("%1 (%2%)").arg(locale.toString(s.changed)).arg(100.0 * s.changed / s.pixels, 0, 'f', 2));
     m_peak->setText(QString::number(s.peak));
     m_mae->setText(QString::number(s.mae, 'f', 3));

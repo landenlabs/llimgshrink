@@ -12,6 +12,7 @@ class ImageView;
 class QComboBox;
 class QLabel;
 class QSplitter;
+class QToolButton;
 class StatsPanel;
 class ViewSync;
 
@@ -20,8 +21,11 @@ class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget* parent = nullptr);
     void openPath(const QString& path);         // a file or a folder
+    void openRight(const QString& path);        // second image in Compare mode
     bool busy() const { return m_running || m_timer.isActive(); }
     const Pipeline& result() const { return m_result; }
+    AppMode mode() const { return m_appMode; }
+    void setMode(AppMode mode);
     void setStacked(bool stacked);              // image panels above each other
     void setViewMode(int side, DiffMode mode);  // 0 = left, 1 = right
     ConvertPanel* convertPanel() const { return m_convert; }
@@ -37,6 +41,7 @@ protected:
 private:
     void buildToolBar();
     QWidget* buildPane(int side, const QString& title);
+    void applyModeUi();
     void loadFile(const QString& path);
     void schedule(int delay);
     void start();
@@ -57,16 +62,23 @@ private:
     StatsPanel* m_stats;
     QDockWidget *m_leftDock, *m_convertDock, *m_statsDock;
     QLabel *m_pixelLabel, *m_infoLabel, *m_zoomLabel;
+    QToolButton* m_modeButton;
+    QAction *m_compressModeAction, *m_compareModeAction;
+    QAction *m_openAction, *m_openLeftAction, *m_openRightAction;
     QAction* m_saveAction;
     QAction* m_stackAction;
     QAction* m_themeAction;
 
-    QString m_path;                 // the selected file; m_result may still be for an earlier one
+    AppMode m_appMode = AppMode::Compress;
+    bool m_convertWasVisible = true;
+    QString m_path;                 // the selected left file; m_result may still be for an earlier one
+    QString m_rightPath;            // the selected right file in Compare mode
     Pipeline m_result;
     QFutureWatcher<Pipeline> m_watcher;
     QTimer m_timer;
     bool m_running = false;
     bool m_reload = false;
+    bool m_reloadRight = false;
     bool m_autoQuality = false;
     QString m_saveFolder;
 };

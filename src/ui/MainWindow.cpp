@@ -7,6 +7,7 @@
 #include "ImageView.h"
 #include "StatsPanel.h"
 
+#include <QActionGroup>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDir>
@@ -14,16 +15,19 @@
 #include <QFileDialog>
 #include <QGuiApplication>
 #include <QLabel>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QSaveFile>
 #include <QScrollArea>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QStyle>
 #include <QStyleHints>
 #include <QToolBar>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 
@@ -86,9 +90,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     connect(&m_watcher, &QFutureWatcher<Pipeline>::finished, this, &MainWindow::finished);
     connect(m_sync, &ViewSync::changed, this, &MainWindow::updateZoom);
     connect(m_folders, &FolderPanel::imageSelected, this, &MainWindow::loadFile);
-    connect(m_convert, &ConvertPanel::changed, this, [this] { schedule(150); });
+    connect(m_convert, &ConvertPanel::changed, this, [this] {
+        if (m_appMode == AppMode::Compress)
+            schedule(150);
+    });
     connect(m_convert, &ConvertPanel::autoQualityRequested, this, [this] {
-        if (m_path.isEmpty()) return;
+        if (m_appMode != AppMode::Compress || m_path.isEmpty()) return;
         m_autoQuality = true;
         schedule(0);
     });
@@ -101,6 +108,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
                                                                                     : Qt::ColorScheme::Light);
     restoreGeometry(settings.value("geometry").toByteArray());
     restoreState(settings.value("state").toByteArray());
+    const int savedMode = settings.value("mode", int(AppMode::Compress)).toInt();
+    m_appMode = savedMode == int(AppMode::Compare) ? AppMode::Compare : AppMode::Compress;
+    m_convertWasVisible = m_appMode == AppMode::Compress
+        ? !m_convertDock->isHidden()
+        : settings.value("convertVisible", true).toBool();
+    m_result.mode = m_appMode;
+    applyModeUi();
     m_saveFolder = settings.value("saveFolder").toString();
     setStacked(settings.value("stacked").toBool());
     ConvertOptions o;
@@ -166,11 +180,51 @@ void MainWindow::buildToolBar()
         return action;
     };
 
-    add(tr("Open"), QKeySequence::Open, [this] {
-        const QString path = QFileDialog::getOpenFileName(this, tr("Open image"), m_folders->folder(),
+    m_modeButton = new QToolButton;
+    m_modeButton->setObjectName(QStringLiteral("modeButton"));
+    m_modeButton->setPopupMode(QToolButton::InstantPopup);
+    m_modeButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    m_modeButton->setAutoRaise(true);
+    m_modeButton->setToolTip(tr("Switch between compressing one image and comparing two images"));
+    auto* modeMenu = new QMenu(m_modeButton);
+    auto* modeGroup = new QActionGroup(modeMenu);
+    m_compressModeAction = modeMenu->addAction(tr("Compress"));
+    m_compressModeAction->setObjectName(QStringLiteral("modeCompress"));
+    m_compressModeAction->setCheckable(true);
+    modeGroup->addAction(m_compressModeAction);
+    m_compareModeAction = modeMenu->addAction(tr("Compare"));
+    m_compareModeAction->setObjectName(QStringLiteral("modeCompare"));
+    m_compareModeAction->setCheckable(true);
+    modeGroup->addAction(m_compareModeAction);
+    m_modeButton->setMenu(modeMenu);
+    connect(m_compressModeAction, &QAction::triggered, this, [this] { setMode(AppMode::Compress); });
+    connect(m_compareModeAction, &QAction::triggered, this, [this] { setMode(AppMode::Compare); });
+    bar->addWidget(m_modeButton);
+    bar->addSeparator();
+
+    const auto chooseImage = [this](const QString& title, const QString& startDir) {
+        return QFileDialog::getOpenFileName(this, title, startDir,
             tr("Images (%1)").arg(FolderPanel::nameFilters().join(QLatin1Char(' '))));
+    };
+    m_openAction = add(tr("Open"), QKeySequence::Open, [=] {
+        const QString path = chooseImage(tr("Open image"), m_folders->folder());
         if (!path.isEmpty()) openPath(path);
-    })->setIcon(style()->standardIcon(QStyle::SP_DialogOpenButton));
+    });
+    m_openAction->setObjectName(QStringLiteral("open"));
+    m_openAction->setIcon(style()->standardIcon(QStyle::SP_DialogOpenButton));
+    m_openLeftAction = add(tr("Open Left"), {}, [=] {
+        const QString path = chooseImage(tr("Open left image"), m_folders->folder());
+        if (!path.isEmpty()) openPath(path);
+    });
+    m_openLeftAction->setObjectName(QStringLiteral("openLeft"));
+    m_openLeftAction->setIcon(style()->standardIcon(QStyle::SP_DialogOpenButton));
+    m_openRightAction = add(tr("Open Right"), {}, [=] {
+        const QString startDir = m_rightPath.isEmpty() ? m_folders->folder() : QFileInfo(m_rightPath).absolutePath();
+        const QString path = chooseImage(tr("Open right image"), startDir);
+        if (!path.isEmpty()) openRight(path);
+    });
+    m_openRightAction->setObjectName(QStringLiteral("openRight"));
+    m_openRightAction->setIcon(style()->standardIcon(QStyle::SP_DialogOpenButton));
     m_saveAction = add(tr("Save as"), QKeySequence::Save, [this] { save(); });
     m_saveAction->setIcon(style()->standardIcon(QStyle::SP_DialogSaveButton));
     bar->addSeparator();
@@ -236,6 +290,85 @@ void MainWindow::openPath(const QString& path)
     }
 }
 
+void MainWindow::openRight(const QString& path)
+{
+    const QFileInfo info(path);
+    if (!info.isFile())
+        return;
+    m_rightPath = info.absoluteFilePath();
+    m_reloadRight = true;
+    schedule(0);
+}
+
+void MainWindow::applyModeUi()
+{
+    const bool compare = m_appMode == AppMode::Compare;
+    const QSignalBlocker blockCompress(m_compressModeAction);
+    const QSignalBlocker blockCompare(m_compareModeAction);
+    m_compressModeAction->setChecked(!compare);
+    m_compareModeAction->setChecked(compare);
+    m_modeButton->setText(compare ? tr("Compare") : tr("Compress"));
+
+    const auto setShortcut = [](QAction* action, const QKeySequence& key) {
+        action->setShortcut(key);
+        action->setToolTip(key.isEmpty() ? action->text()
+            : QStringLiteral("%1 (%2)").arg(action->text(), key.toString(QKeySequence::NativeText)));
+    };
+    m_openAction->setVisible(!compare);
+    m_openAction->setEnabled(!compare);
+    setShortcut(m_openAction, compare ? QKeySequence() : QKeySequence(QKeySequence::Open));
+
+    m_openLeftAction->setVisible(compare);
+    m_openLeftAction->setEnabled(compare);
+    setShortcut(m_openLeftAction, compare ? QKeySequence(QKeySequence::Open) : QKeySequence());
+
+    m_openRightAction->setVisible(compare);
+    m_openRightAction->setEnabled(compare);
+    setShortcut(m_openRightAction, compare ? QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O) : QKeySequence());
+
+    m_saveAction->setVisible(!compare);
+    m_saveAction->setEnabled(!compare && m_result.mode == AppMode::Compress && m_result.encoded.ok());
+
+    QAction* toggleConvert = m_convertDock->toggleViewAction();
+    toggleConvert->setVisible(!compare);
+    toggleConvert->setEnabled(!compare);
+    if (compare)
+        m_convertDock->hide();
+    else
+        m_convertDock->setVisible(m_convertWasVisible);
+
+    m_modes[0]->setItemText(0, compare ? tr("Left image") : tr("Original image"));
+    m_modes[1]->setItemText(0, compare ? tr("Right image") : tr("Converted image"));
+}
+
+void MainWindow::setMode(AppMode mode)
+{
+    if (m_appMode == mode)
+        return;
+    const bool compare = mode == AppMode::Compare;
+    if (compare)
+        m_convertWasVisible = !m_convertDock->isHidden();
+    m_appMode = mode;
+    applyModeUi();
+
+    if (compare)
+        m_reloadRight = true;
+    else
+        m_autoQuality = false;
+
+    if (m_path.isEmpty() && (!compare || m_rightPath.isEmpty())) {
+        m_result.mode = m_appMode;
+        m_result.hasStats = false;
+        m_result.sizeMismatch = false;
+        m_result.encoded = {};
+        m_result.converted = {};
+        m_result.views[0] = m_result.views[1] = QImage();
+        showResult();
+    } else {
+        schedule(0);
+    }
+}
+
 void MainWindow::setStacked(bool stacked) { m_stackAction->setChecked(stacked); }
 
 void MainWindow::setViewMode(int side, DiffMode mode)
@@ -256,7 +389,7 @@ void MainWindow::loadFile(const QString& path)
 void MainWindow::schedule(int delay)
 {
     m_saveAction->setEnabled(false);        // until the shown result matches the settings again
-    if (!m_path.isEmpty())
+    if (!m_path.isEmpty() || (m_appMode == AppMode::Compare && !m_rightPath.isEmpty()))
         m_timer.start(delay);
 }
 
@@ -265,22 +398,27 @@ void MainWindow::start()
     if (m_running)
         return;                             // finished() notices that something changed
     Pipeline job = m_result;
+    const bool modeChanged = job.mode != m_appMode;
     const bool reload = m_reload || job.path != m_path;
+    const bool reloadRight = m_appMode == AppMode::Compare && (m_reloadRight || job.rightPath != m_rightPath || modeChanged);
     const ConvertOptions options = m_convert->options();
-    const bool reencode = !(options == job.options);
+    const bool reencode = m_appMode == AppMode::Compress && (modeChanged || !(options == job.options));
+    job.mode = m_appMode;
     job.path = m_path;
+    job.rightPath = m_rightPath;
     job.options = options;
-    job.autoQuality = m_autoQuality;
+    job.autoQuality = m_appMode == AppMode::Compress && m_autoQuality;
     job.diff = m_stats->settings();
     for (int i = 0; i < 2; i++)
         job.modes[i] = DiffMode(m_modes[i]->currentData().toInt());
     m_reload = false;
+    m_reloadRight = false;
     m_autoQuality = false;
     m_running = true;
     m_convert->setAutoBusy(job.autoQuality);
     m_infoLabel->setText(job.autoQuality ? tr("Searching for the best quality...") : tr("Working..."));
-    m_watcher.setFuture(QtConcurrent::run([job, reload, reencode]() mutable {
-        job.run(reload, reencode);
+    m_watcher.setFuture(QtConcurrent::run([job, reload, reencode, reloadRight]() mutable {
+        job.run(reload, reencode, reloadRight);
         return job;
     }));
 }
@@ -290,8 +428,9 @@ void MainWindow::finished()
     m_running = false;
     m_convert->setAutoBusy(false);
     Pipeline result = m_watcher.result();
-    if (result.path != m_path || m_reload) {        // another image was selected meanwhile
-        start();
+    if (result.mode != m_appMode || result.path != m_path || m_reload
+        || (m_appMode == AppMode::Compare && (result.rightPath != m_rightPath || m_reloadRight))) {
+        start();                            // settings or images changed meanwhile
         return;
     }
     if (result.autoQuality && !result.autoFailed) {
@@ -302,7 +441,9 @@ void MainWindow::finished()
     }
     m_result = std::move(result);
 
-    bool current = m_result.options == m_convert->options() && m_result.diff == m_stats->settings() && !m_autoQuality;
+    bool current = m_result.mode == m_appMode && m_result.diff == m_stats->settings();
+    if (m_appMode == AppMode::Compress)
+        current &= m_result.options == m_convert->options() && !m_autoQuality;
     for (int i = 0; i < 2; i++)
         current &= int(m_result.modes[i]) == m_modes[i]->currentData().toInt();
     showResult();
@@ -320,27 +461,73 @@ void MainWindow::finished()
 void MainWindow::showResult()
 {
     const Pipeline& r = m_result;
+    const bool compare = r.mode == AppMode::Compare;
     const QImage& original = r.source.image;
     const QString name = QFileInfo(r.path).fileName();
-    m_sync->setImageSize(original.size());
+    const QString rightName = QFileInfo(r.rightPath).fileName();
+    const QSize syncSize = compare ? original.size().expandedTo(r.rightSource.image.size()) : original.size();
+    m_sync->setImageSize(syncSize);
 
-    m_views[0]->setMessage(r.path.isEmpty() ? tr("Select an image on the left, or drop one here") : r.source.error);
-    m_views[1]->setMessage(r.encoded.error);
+    m_views[0]->setMessage(r.path.isEmpty()
+        ? (compare ? tr("Click Open Left, select an image on the left, or drop one here")
+                   : tr("Select an image on the left, or drop one here"))
+        : r.source.error);
+    m_views[1]->setMessage(compare
+        ? (r.rightPath.isEmpty() ? tr("Click Open Right to choose a second image") : r.rightSource.error)
+        : r.encoded.error);
     m_views[0]->setImage(r.views[0].isNull() ? original : r.views[0]);
     m_views[1]->setImage(r.views[1].isNull() ? r.converted : r.views[1]);
 
-    setWindowTitle(name.isEmpty() ? QStringLiteral("llimgshrink") : tr("%1 - llimgshrink").arg(name));
-    m_titles[0]->setText(name.isEmpty() ? tr("Original") : tr("Original: %1").arg(name));
-    QString converted = tr("Converted");
-    if (r.encoded.ok()) {
-        converted = tr("Converted: %1 %2-bit").arg(formatExtension(r.options.format).toUpper()).arg(r.options.depth);
-        if (r.encoded.paletteSize) converted += tr(", %1 colors").arg(r.encoded.paletteSize);
-        else if (r.options.format == Format::Jpg) converted += tr(", quality %1").arg(r.options.quality);
+    if (compare) {
+        if (name.isEmpty() && rightName.isEmpty())
+            setWindowTitle(QStringLiteral("llimgshrink"));
+        else if (!name.isEmpty() && !rightName.isEmpty())
+            setWindowTitle(tr("%1 vs %2 - llimgshrink").arg(name, rightName));
+        else
+            setWindowTitle(tr("%1 - llimgshrink").arg(name.isEmpty() ? rightName : name));
+        m_titles[0]->setText(name.isEmpty() ? tr("Left") : tr("Left: %1").arg(name));
+        m_titles[1]->setText(rightName.isEmpty() ? tr("Right") : tr("Right: %1").arg(rightName));
+    } else {
+        setWindowTitle(name.isEmpty() ? QStringLiteral("llimgshrink") : tr("%1 - llimgshrink").arg(name));
+        m_titles[0]->setText(name.isEmpty() ? tr("Original") : tr("Original: %1").arg(name));
+        QString converted = tr("Converted");
+        if (r.encoded.ok()) {
+            converted = tr("Converted: %1 %2-bit").arg(formatExtension(r.options.format).toUpper()).arg(r.options.depth);
+            if (r.encoded.paletteSize) converted += tr(", %1 colors").arg(r.encoded.paletteSize);
+            else if (r.options.format == Format::Jpg) converted += tr(", quality %1").arg(r.options.quality);
+        }
+        m_titles[1]->setText(converted);
     }
-    m_titles[1]->setText(converted);
 
     QString info;
-    if (!original.isNull()) {
+    if (compare) {
+        if (!original.isNull() && !r.rightSource.image.isNull()) {
+            if (r.sizeMismatch) {
+                info = tr("Different sizes: %1 x %2 vs %3 x %4")
+                           .arg(original.width()).arg(original.height())
+                           .arg(r.rightSource.image.width()).arg(r.rightSource.image.height());
+            } else {
+                info = tr("%1 x %2  |  %3 vs %4")
+                           .arg(original.width()).arg(original.height())
+                           .arg(locale().formattedDataSize(r.source.fileSize),
+                                locale().formattedDataSize(r.rightSource.fileSize));
+            }
+        } else if (!original.isNull()) {
+            info = tr("%1 x %2, %3-bit").arg(original.width()).arg(original.height()).arg(r.source.sourceDepth);
+            if (r.source.animated) info += tr("  |  animated: only the first frame is used");
+            info += r.rightPath.isEmpty() ? tr("  |  open a right image to compare")
+                                          : tr("  |  cannot open %1").arg(rightName);
+        } else if (!r.rightSource.image.isNull()) {
+            info = tr("%1 x %2, %3-bit")
+                       .arg(r.rightSource.image.width()).arg(r.rightSource.image.height())
+                       .arg(r.rightSource.sourceDepth);
+            if (r.rightSource.animated) info += tr("  |  animated: only the first frame is used");
+            info += r.path.isEmpty() ? tr("  |  open a left image to compare")
+                                     : tr("  |  cannot open %1").arg(name);
+        } else if (!r.path.isEmpty() || !r.rightPath.isEmpty()) {
+            info = tr("Cannot open %1").arg(!r.path.isEmpty() ? name : rightName);
+        }
+    } else if (!original.isNull()) {
         info = tr("%1 x %2, %3-bit").arg(original.width()).arg(original.height()).arg(r.source.sourceDepth);
         if (r.source.animated) info += tr("  |  animated: only the first frame is used");
         if (r.encoded.ok())
@@ -351,7 +538,7 @@ void MainWindow::showResult()
         info = tr("Cannot open %1").arg(name);
     }
     m_infoLabel->setText(info);
-    m_saveAction->setEnabled(r.encoded.ok());
+    m_saveAction->setEnabled(!compare && r.encoded.ok());
     m_stats->show(r);
     updateZoom();
 }
@@ -365,14 +552,18 @@ void MainWindow::showPixel(QPoint p)
         if (image.hasAlphaChannel()) s += QStringLiteral(",%1").arg(qAlpha(c));
         return s;
     };
+    const bool compare = m_result.mode == AppMode::Compare;
     m_pixelLabel->setText(p.x() < 0 ? QString()
-        : tr("(%1, %2)  original %3  converted %4").arg(p.x()).arg(p.y())
+        : (compare ? tr("(%1, %2)  left %3  right %4") : tr("(%1, %2)  original %3  converted %4"))
+              .arg(p.x()).arg(p.y())
               .arg(text(m_result.source.image), text(m_result.converted)));
 }
 
 void MainWindow::updateZoom()
 {
-    m_zoomLabel->setText(m_result.source.image.isNull() ? QString()
+    const bool hasImage = !m_result.source.image.isNull()
+        || (m_result.mode == AppMode::Compare && !m_result.rightSource.image.isNull());
+    m_zoomLabel->setText(!hasImage ? QString()
         : tr("Zoom %1%").arg(m_sync->scale() * 100, 0, 'f', m_sync->scale() < 0.1 ? 1 : 0));
 }
 
@@ -417,6 +608,8 @@ void MainWindow::closeEvent(QCloseEvent* event)
     settings.setValue("folder", m_folders->folder());
     settings.setValue("saveFolder", m_saveFolder);
     settings.setValue("stacked", m_stackAction->isChecked());
+    settings.setValue("mode", int(m_appMode));
+    settings.setValue("convertVisible", m_appMode == AppMode::Compress ? !m_convertDock->isHidden() : m_convertWasVisible);
     const ConvertOptions o = m_convert->options();
     settings.beginGroup("convert");
     settings.setValue("format", int(o.format));
@@ -439,4 +632,10 @@ void MainWindow::dragEnterEvent(QDragEnterEvent* event)
         event->acceptProposedAction();
 }
 
-void MainWindow::dropEvent(QDropEvent* event) { openPath(event->mimeData()->urls().first().toLocalFile()); }
+void MainWindow::dropEvent(QDropEvent* event)
+{
+    const QList<QUrl> urls = event->mimeData()->urls();
+    openPath(urls.first().toLocalFile());
+    if (m_appMode == AppMode::Compare && urls.size() > 1 && urls.at(1).isLocalFile())
+        openRight(urls.at(1).toLocalFile());
+}

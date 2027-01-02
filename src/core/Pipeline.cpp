@@ -4,10 +4,36 @@
 
 #include <QCoreApplication>
 
-void Pipeline::run(bool reload, bool reencode)
+void Pipeline::run(bool reload, bool reencode, bool reloadRight)
 {
     if (reload)
         source = loadImage(path);
+
+    hasStats = false;
+    sizeMismatch = false;
+    views[0] = views[1] = QImage();
+
+    if (mode == AppMode::Compare) {
+        if (reloadRight)
+            rightSource = rightPath.isEmpty() ? LoadedImage{} : loadImage(rightPath);
+        encoded = {};
+        autoFailed = false;
+        converted = rightSource.image;
+        if (source.image.isNull() || rightSource.image.isNull())
+            return;
+        if (source.image.size() != rightSource.image.size()) {
+            sizeMismatch = true;
+            return;
+        }
+        const QImage a = flatten(source.image, options.background);
+        const QImage b = flatten(rightSource.image, options.background);
+        stats = compareImages(a, b, diff.threshold);
+        hasStats = true;
+        for (int i = 0; i < 2; i++)
+            views[i] = i == 1 && modes[1] == modes[0] ? views[0] : diffImage(a, b, modes[i], diff);
+        return;
+    }
+
     if (reload || reencode || autoQuality) {
         encoded = {};
         converted = {};
@@ -29,8 +55,6 @@ void Pipeline::run(bool reload, bool reencode)
         }
     }
 
-    hasStats = false;
-    views[0] = views[1] = QImage();
     if (!encoded.ok())
         return;
     // Transparency is compared as it looks on the chosen background.
