@@ -2,17 +2,28 @@
 
 #include "FolderPanel.h"
 
+#include <QClipboard>
 #include <QCollator>
+#include <QDesktopServices>
 #include <QDir>
+#include <QFile>
 #include <QFileSystemModel>
+#include <QGuiApplication>
 #include <QHeaderView>
 #include <QImageReader>
+#include <QInputDialog>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QLocale>
+#include <QMenu>
+#include <QMessageBox>
+#include <QProcess>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QStyle>
 #include <QTreeView>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
 
@@ -33,6 +44,8 @@ FolderPanel::FolderPanel(QWidget* parent) : QWidget(parent)
     m_list = new QListWidget;
     m_list->setIconSize({ kThumb, kThumb });
     m_list->setUniformItemSizes(true);
+    m_list->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_list, &QListWidget::customContextMenuRequested, this, &FolderPanel::showFileMenu);
 
     auto* splitter = new QSplitter(Qt::Vertical);
     splitter->addWidget(m_tree);
@@ -152,18 +165,175 @@ void FolderPanel::listFolder(const QString& folder)
                 return;
             if (image.width() > kThumb || image.height() > kThumb)
                 image = image.scaled(kThumb, kThumb, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            QMetaObject::invokeMethod(this, [this, generation, row, image] { setThumbnail(generation, row, image); },
-                                      Qt::QueuedConnection);
+            QMetaObject::invokeMethod(this, [this, generation, path, row, image] {
+                setThumbnail(generation, path, row, image);
+            }, Qt::QueuedConnection);
         });
     }
 }
 
-void FolderPanel::setThumbnail(int generation, int row, const QImage& image)
+void FolderPanel::setThumbnail(int generation, const QString& path, int rowHint, const QImage& image)
 {
-    if (generation != m_generation || row >= m_list->count())
+    if (generation != m_generation)
+        return;
+    int row = rowHint;
+    if (row < 0 || row >= m_list->count() || m_list->item(row)->data(Qt::UserRole).toString() != path)
+        row = findRow(path);
+    if (row < 0)
         return;
     const QPixmap pixmap = QPixmap::fromImage(image);
     QIcon icon(pixmap);
     icon.addPixmap(pixmap, QIcon::Selected);        // otherwise Qt tints the selected picture
     m_list->item(row)->setIcon(icon);
+}
+
+int FolderPanel::findRow(const QString& path) const
+{
+    for (int i = 0; i < m_list->count(); i++)
+        if (m_list->item(i)->data(Qt::UserRole).toString() == path)
+            return i;
+    return -1;
+}
+
+void FolderPanel::showFileMenu(const QPoint& pos)
+{
+    QListWidgetItem* item = m_list->itemAt(pos);
+    if (!item)
+        return;
+    const QString path = item->data(Qt::UserRole).toString();
+    QMenu menu(m_list);
+
+    QAction* openLoc = menu.addAction(style()->standardIcon(QStyle::SP_DirOpenIcon), tr("Open Location"));
+    openLoc->setObjectName(QStringLiteral("openLocation"));
+    connect(openLoc, &QAction::triggered, this, [this, path] { openLocation(path); });
+
+    QAction* copy = menu.addAction(tr("Copy Path"));
+    copy->setObjectName(QStringLiteral("copyPath"));
+    connect(copy, &QAction::triggered, this, [this, path] { copyPath(path); });
+
+    menu.addSeparator();
+
+    QAction* rename = menu.addAction(tr("Rename..."));
+    rename->setObjectName(QStringLiteral("rename"));
+    connect(rename, &QAction::triggered, this, [this, path] { renameFile(path); });
+
+    QAction* remove = menu.addAction(style()->standardIcon(QStyle::SP_TrashIcon), tr("Delete"));
+    remove->setObjectName(QStringLiteral("delete"));
+    connect(remove, &QAction::triggered, this, [this, path] { deleteFile(path); });
+
+    menu.exec(m_list->viewport()->mapToGlobal(pos));
+}
+
+void FolderPanel::openLocation(const QString& path)
+{
+    const QString native = QDir::toNativeSeparators(path);
+#ifdef Q_OS_WIN
+    QProcess process;
+    process.setProgram(QStringLiteral("explorer.exe"));
+    process.setNativeArguments(QStringLiteral("/select,\"%1\"").arg(native));
+    if (process.startDetached())
+        return;
+#elif defined(Q_OS_MACOS)
+    if (QProcess::startDetached(QStringLiteral("open"), { QStringLiteral("-R"), path }))
+        return;
+#endif
+    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+}
+
+void FolderPanel::copyPath(const QString& path)
+{
+    QGuiApplication::clipboard()->setText(QDir::toNativeSeparators(path));
+}
+
+void FolderPanel::renameFile(const QString& path)
+{
+    const QFileInfo info(path);
+    const QString oldName = info.fileName();
+    QInputDialog dialog(this);
+    dialog.setWindowTitle(tr("Rename"));
+    dialog.setLabelText(tr("New name:"));
+    dialog.setTextValue(oldName);
+    dialog.resize(400, dialog.sizeHint().height());
+    QTimer::singleShot(0, &dialog, [&dialog, &oldName] {
+        if (auto* edit = dialog.findChild<QLineEdit*>()) {
+            const int dot = oldName.lastIndexOf(QLatin1Char('.'));
+            if (dot > 0)
+                edit->setSelection(0, dot);
+            else
+                edit->selectAll();
+        }
+    });
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    const QString newName = dialog.textValue().trimmed();
+    if (newName.isEmpty() || newName == oldName)
+        return;
+    if (newName.contains(QLatin1Char('/')) || newName.contains(QLatin1Char('\\'))) {
+        QMessageBox::warning(this, tr("Rename"), tr("The file name cannot contain slashes."));
+        return;
+    }
+
+    const QString newPath = info.absoluteDir().filePath(newName);
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    const bool sameFile = QString::compare(oldName, newName, Qt::CaseInsensitive) == 0;
+#else
+    const bool sameFile = false;
+#endif
+    if (!sameFile && QFileInfo::exists(newPath)) {
+        QMessageBox::warning(this, tr("Rename"), tr("\"%1\" already exists.").arg(newName));
+        return;
+    }
+
+    QFile file(path);
+    if (!file.rename(newPath)) {
+        QMessageBox::warning(this, tr("Rename"), tr("Could not rename \"%1\":\n%2").arg(oldName, file.errorString()));
+        return;
+    }
+
+    const QFileInfo newInfo(newPath);
+    const QString absNewPath = newInfo.absoluteFilePath();
+    const int row = findRow(path);
+    if (row >= 0) {
+        QListWidgetItem* item = m_list->item(row);
+        item->setText(newInfo.fileName() + QLatin1Char('\n') + QLocale().formattedDataSize(newInfo.size()));
+        item->setData(Qt::UserRole, absNewPath);
+        item->setToolTip(QDir::toNativeSeparators(absNewPath));
+    }
+    emit fileRenamed(path, absNewPath);
+}
+
+void FolderPanel::deleteFile(const QString& path)
+{
+    const QFileInfo info(path);
+#ifdef Q_OS_WIN
+    const QString question = tr("Move \"%1\" to the Recycle Bin?").arg(info.fileName());
+#else
+    const QString question = tr("Move \"%1\" to the Trash?").arg(info.fileName());
+#endif
+    if (QMessageBox::question(this, tr("Delete"), question,
+                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        return;
+
+    QFile file(path);
+    if (!file.moveToTrash()) {
+        QMessageBox::warning(this, tr("Delete"),
+                             tr("Could not delete \"%1\":\n%2").arg(info.fileName(), file.errorString()));
+        return;
+    }
+
+    const int row = findRow(path);
+    bool wasCurrent = false;
+    if (row >= 0) {
+        wasCurrent = m_list->currentRow() == row;
+        const QSignalBlocker block(m_list);
+        delete m_list->takeItem(row);
+    }
+    emit fileDeleted(path);
+    if (wasCurrent && m_list->count() > 0) {
+        const int next = std::min(row, m_list->count() - 1);
+        const QSignalBlocker block(m_list);
+        m_list->setCurrentRow(next);
+        emit imageSelected(m_list->item(next)->data(Qt::UserRole).toString());
+    }
 }

@@ -43,6 +43,8 @@ private:
     QWidget* buildPane(int side, const QString& title);
     void applyModeUi();
     void loadFile(const QString& path);
+    void onFileRenamed(const QString& oldPath, const QString& newPath);
+    void onFileDeleted(const QString& path);
     void schedule(int delay);
     void start();
     void finished();

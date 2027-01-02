@@ -33,6 +33,20 @@
 
 namespace {
 
+bool samePath(const QString& a, const QString& b)
+{
+    if (a.isEmpty() || b.isEmpty())
+        return false;
+    return QString::compare(QDir::cleanPath(QFileInfo(a).absoluteFilePath()),
+                            QDir::cleanPath(QFileInfo(b).absoluteFilePath()),
+#ifdef Q_OS_WIN
+                            Qt::CaseInsensitive
+#else
+                            Qt::CaseSensitive
+#endif
+                            ) == 0;
+}
+
 QDockWidget* addDock(QMainWindow* window, Qt::DockWidgetArea area, const QString& name, const QString& title,
                      QWidget* content, bool scroll)
 {
@@ -90,6 +104,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     connect(&m_watcher, &QFutureWatcher<Pipeline>::finished, this, &MainWindow::finished);
     connect(m_sync, &ViewSync::changed, this, &MainWindow::updateZoom);
     connect(m_folders, &FolderPanel::imageSelected, this, &MainWindow::loadFile);
+    connect(m_folders, &FolderPanel::fileRenamed, this, &MainWindow::onFileRenamed);
+    connect(m_folders, &FolderPanel::fileDeleted, this, &MainWindow::onFileDeleted);
     connect(m_convert, &ConvertPanel::changed, this, [this] {
         if (m_appMode == AppMode::Compress)
             schedule(150);
@@ -384,6 +400,77 @@ void MainWindow::loadFile(const QString& path)
     schedule(0);
 }
 
+void MainWindow::onFileRenamed(const QString& oldPath, const QString& newPath)
+{
+    bool changed = false;
+    if (samePath(m_path, oldPath)) {
+        m_path = newPath;
+        if (!m_running && samePath(m_result.path, oldPath)) {
+            m_result.path = newPath;
+            changed = true;
+        } else {
+            m_reload = true;
+            schedule(0);
+        }
+    }
+    if (samePath(m_rightPath, oldPath)) {
+        m_rightPath = newPath;
+        if (!m_running && samePath(m_result.rightPath, oldPath)) {
+            m_result.rightPath = newPath;
+            changed = true;
+        } else if (m_appMode == AppMode::Compare) {
+            m_reloadRight = true;
+            schedule(0);
+        }
+    }
+    if (changed)
+        showResult();
+}
+
+void MainWindow::onFileDeleted(const QString& path)
+{
+    const bool leftHit = samePath(m_path, path);
+    const bool rightHit = samePath(m_rightPath, path);
+    if (!leftHit && !rightHit)
+        return;
+
+    if (leftHit) {
+        m_path.clear();
+        m_reload = false;
+        m_autoQuality = false;
+        m_result.path.clear();
+        m_result.source = {};
+        if (m_appMode == AppMode::Compress) {
+            m_result.encoded = {};
+            m_result.converted = {};
+            m_result.hasStats = false;
+            m_result.sizeMismatch = false;
+            m_result.autoFailed = false;
+            m_result.views[0] = m_result.views[1] = QImage();
+        }
+    }
+    if (rightHit) {
+        m_rightPath.clear();
+        m_reloadRight = false;
+        m_result.rightPath.clear();
+        m_result.rightSource = {};
+        if (m_appMode == AppMode::Compare) {
+            m_result.converted = {};
+            m_result.hasStats = false;
+            m_result.sizeMismatch = false;
+            m_result.views[0] = m_result.views[1] = QImage();
+        }
+    }
+    if (m_appMode == AppMode::Compare && leftHit) {
+        m_result.hasStats = false;
+        m_result.sizeMismatch = false;
+        m_result.views[0] = m_result.views[1] = QImage();
+    }
+    if (m_path.isEmpty() && (m_appMode == AppMode::Compress || m_rightPath.isEmpty()))
+        m_timer.stop();
+    showResult();
+}
+
 // ---- Background work: one job at a time; changes made meanwhile start another afterwards --------
 
 void MainWindow::schedule(int delay)
@@ -397,6 +484,8 @@ void MainWindow::start()
 {
     if (m_running)
         return;                             // finished() notices that something changed
+    if (m_path.isEmpty() && (m_appMode == AppMode::Compress || m_rightPath.isEmpty()))
+        return;
     Pipeline job = m_result;
     const bool modeChanged = job.mode != m_appMode;
     const bool reload = m_reload || job.path != m_path;
@@ -430,7 +519,10 @@ void MainWindow::finished()
     Pipeline result = m_watcher.result();
     if (result.mode != m_appMode || result.path != m_path || m_reload
         || (m_appMode == AppMode::Compare && (result.rightPath != m_rightPath || m_reloadRight))) {
-        start();                            // settings or images changed meanwhile
+        if (!m_path.isEmpty() || (m_appMode == AppMode::Compare && !m_rightPath.isEmpty()))
+            start();                        // settings or images changed meanwhile
+        else
+            showResult();
         return;
     }
     if (result.autoQuality && !result.autoFailed) {

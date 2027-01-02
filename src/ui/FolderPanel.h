@@ -25,10 +25,18 @@ public:
 
 signals:
     void imageSelected(const QString& path);
+    void fileRenamed(const QString& oldPath, const QString& newPath);
+    void fileDeleted(const QString& path);
 
 private:
     void listFolder(const QString& folder);
-    void setThumbnail(int generation, int row, const QImage& image);
+    void setThumbnail(int generation, const QString& path, int rowHint, const QImage& image);
+    void showFileMenu(const QPoint& pos);
+    void openLocation(const QString& path);
+    void copyPath(const QString& path);
+    void renameFile(const QString& path);
+    void deleteFile(const QString& path);
+    int findRow(const QString& path) const;
 
     QFileSystemModel* m_model;
     QTreeView* m_tree;

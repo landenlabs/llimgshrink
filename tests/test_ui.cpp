@@ -5,9 +5,14 @@
 #include "ui/ImageView.h"
 #include "ui/MainWindow.h"
 
+#include <QClipboard>
 #include <QDockWidget>
+#include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMovie>
 #include <QPainter>
 #include <QSettings>
@@ -17,6 +22,7 @@
 #include <QToolButton>
 #include <QTreeView>
 #include <QtTest>
+#include <functional>
 #include <memory>
 
 class TestUi : public QObject {
@@ -269,6 +275,130 @@ private slots:
         QVERIFY(!convertDock->isHidden());
         QVERIFY(convertDock->toggleViewAction()->isVisible());
         QVERIFY(m_window->result().encoded.ok());
+    }
+    void fileContextMenu()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QImage img(64, 64, QImage::Format_RGB32);
+        img.fill(Qt::blue);
+        const QString fileA = dir.filePath("alpha.png");
+        const QString fileB = dir.filePath("beta.png");
+        QVERIFY(img.save(fileA));
+        QVERIFY(img.save(fileB));
+
+        m_window->openPath(fileA);
+        settle();
+
+        auto* panel = m_window->findChild<FolderPanel*>();
+        auto* list = panel->findChild<QListWidget*>();
+        QVERIFY(panel && list);
+        QCOMPARE(list->count(), 2);
+
+        const auto triggerMenuAction = [&](int row, const QString& actionName,
+                                           const std::function<void()>& onDialog = {}) {
+            QListWidgetItem* item = list->item(row);
+            const QPoint pos = list->visualItemRect(item).center();
+            bool sawMenu = false;
+            bool sawAll = false;
+            QTimer::singleShot(50, this, [&] {
+                auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+                if (!menu) return;
+                sawMenu = true;
+                sawAll = menu->findChild<QAction*>("openLocation")
+                    && menu->findChild<QAction*>("copyPath")
+                    && menu->findChild<QAction*>("rename")
+                    && menu->findChild<QAction*>("delete");
+                QAction* action = menu->findChild<QAction*>(actionName);
+                menu->close();
+                if (action) {
+                    if (onDialog)
+                        QTimer::singleShot(50, this, onDialog);
+                    action->trigger();
+                }
+            });
+            emit list->customContextMenuRequested(pos);
+            QVERIFY(sawMenu);
+            QVERIFY(sawAll);
+        };
+
+        // Right-clicking empty area opens no menu
+        bool popupOpened = false;
+        QTimer::singleShot(20, this, [&] { popupOpened = QApplication::activePopupWidget() != nullptr; });
+        emit list->customContextMenuRequested(QPoint(5, list->viewport()->height() - 2));
+        QTest::qWait(50);
+        QVERIFY(!popupOpened);
+
+        // Copy Path
+        QGuiApplication::clipboard()->clear();
+        triggerMenuAction(0, "copyPath");
+        QCOMPARE(QGuiApplication::clipboard()->text(), QDir::toNativeSeparators(QFileInfo(fileA).absoluteFilePath()));
+
+        // Rename (updates file on disk, list item, and MainWindow)
+        const QString renamedA = dir.filePath("alpha-renamed.png");
+        bool sawRenameDialog = false;
+        QString selectedText;
+        triggerMenuAction(0, "rename", [&] {
+            auto* dialog = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            sawRenameDialog = true;
+            if (auto* edit = dialog->findChild<QLineEdit*>()) {
+                selectedText = edit->selectedText();
+                dialog->setTextValue("alpha-renamed.png");
+            }
+            dialog->accept();
+        });
+        QVERIFY(sawRenameDialog);
+        QCOMPARE(selectedText, QStringLiteral("alpha"));
+        QVERIFY(!QFileInfo::exists(fileA));
+        QVERIFY(QFileInfo::exists(renamedA));
+        QCOMPARE(list->item(0)->data(Qt::UserRole).toString(), QFileInfo(renamedA).absoluteFilePath());
+        QVERIFY(m_window->result().path.endsWith("alpha-renamed.png"));
+        QVERIFY(m_window->windowTitle().contains("alpha-renamed.png"));
+
+        // Delete cancelled keeps the file
+        bool sawConfirm = false;
+        triggerMenuAction(0, "delete", [&] {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!box) return;
+            sawConfirm = true;
+            box->button(QMessageBox::No)->click();
+        });
+        QVERIFY(sawConfirm);
+        QVERIFY(QFileInfo::exists(renamedA));
+        QCOMPARE(list->count(), 2);
+
+        // Delete confirmed removes the current file and selects the neighbor
+        sawConfirm = false;
+        triggerMenuAction(0, "delete", [&] {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!box) return;
+            sawConfirm = true;
+            box->button(QMessageBox::Yes)->click();
+        });
+        QVERIFY(sawConfirm);
+        settle();
+        QVERIFY(!QFileInfo::exists(renamedA));
+        QCOMPARE(list->count(), 1);
+        QVERIFY(m_window->result().path.endsWith("beta.png"));
+
+        // Deleting the last file clears the active image in MainWindow
+        sawConfirm = false;
+        triggerMenuAction(0, "delete", [&] {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!box) return;
+            sawConfirm = true;
+            box->button(QMessageBox::Yes)->click();
+        });
+        QVERIFY(sawConfirm);
+        QVERIFY(!QFileInfo::exists(fileB));
+        QCOMPARE(list->count(), 0);
+        QVERIFY(m_window->result().path.isEmpty());
+        QVERIFY(m_window->result().source.image.isNull());
+
+        // Restore a valid image for remembersSettings()
+        m_window->openPath(m_dir.filePath("picture 1.png"));
+        settle();
     }
     void remembersSettings()
     {

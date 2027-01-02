@@ -7,7 +7,7 @@
 void Pipeline::run(bool reload, bool reencode, bool reloadRight)
 {
     if (reload)
-        source = loadImage(path);
+        source = path.isEmpty() ? LoadedImage{} : loadImage(path);
 
     hasStats = false;
     sizeMismatch = false;
